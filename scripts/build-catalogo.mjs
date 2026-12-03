@@ -254,32 +254,13 @@ function parsePreco(valorCru) {
 }
 
 /**
- * Parse de uma linha de discos.txt.
- * Retorna { ok: true, tipo: 'release'|'master'|'texto', ... , opts, avisos, bruta } ou
- * { ok: false, motivo, bruta } para linha inválida (nunca lança). `avisos` (sempre presente
- * quando `ok: true`, lista vazia se nenhum) é um aviso por opção ignorada — ver "Opção errada
- * não derruba o disco" no CONTRATO.md "discos.txt".
+ * Preenche `opts` a partir dos campos `|`-separados (flags e `chave=valor`), mutando-o,
+ * e devolve um aviso por opção ignorada — nunca invalida a linha (CONTRATO.md "discos.txt"
+ * — "Opção errada não derruba o disco").
  */
-export function parseLinha(linhaCrua, secaoAtual) {
-  const bruta = linhaCrua.trim();
-  const partes = bruta.split('|').map((p) => p.trim()).filter((p) => p.length > 0);
-  const principal = partes[0];
-  if (!principal) {
-    return { ok: false, motivo: 'linha vazia', bruta };
-  }
-
-  const opts = {
-    status: 'esgotado',
-    preco: null,
-    secao: secaoAtual || null,
-    nota: null,
-    destaque: false,
-    novo: false,
-    edicao: null,
-  };
+function parseOpcoes(campos, opts) {
   const avisos = [];
-
-  for (const campo of partes.slice(1)) {
+  for (const campo of campos) {
     const igual = campo.indexOf('=');
     if (igual === -1) {
       const flagNorm = normalizarTexto(campo);
@@ -317,6 +298,34 @@ export function parseLinha(linhaCrua, secaoAtual) {
       avisos.push(`campo desconhecido: ${chave}`);
     }
   }
+  return avisos;
+}
+
+/**
+ * Parse de uma linha de discos.txt.
+ * Retorna { ok: true, tipo: 'release'|'master'|'texto', ... , opts, avisos, bruta } ou
+ * { ok: false, motivo, bruta } para linha inválida (nunca lança). `avisos` (sempre presente
+ * quando `ok: true`, lista vazia se nenhum) é um aviso por opção ignorada — ver "Opção errada
+ * não derruba o disco" no CONTRATO.md "discos.txt".
+ */
+export function parseLinha(linhaCrua, secaoAtual) {
+  const bruta = linhaCrua.trim();
+  const partes = bruta.split('|').map((p) => p.trim()).filter((p) => p.length > 0);
+  const principal = partes[0];
+  if (!principal) {
+    return { ok: false, motivo: 'linha vazia', bruta };
+  }
+
+  const opts = {
+    status: 'esgotado',
+    preco: null,
+    secao: secaoAtual || null,
+    nota: null,
+    destaque: false,
+    novo: false,
+    edicao: null,
+  };
+  const avisos = parseOpcoes(partes.slice(1), opts);
   if (!opts.secao) opts.secao = 'Outros';
 
   const releaseMatch = RELEASE_URL_RE.exec(principal);
