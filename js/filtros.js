@@ -9,12 +9,18 @@ function normalizar(str) {
     .toLowerCase();
 }
 
-/** Aplica os filtros de seção, gênero, formato e status. Campo ausente/vazio não filtra. */
+/**
+ * Aplica os filtros de seção, gênero, formato e status. Campo ausente/vazio
+ * não filtra. `genero` casa tanto contra `d.generos` quanto contra
+ * `d.estilos` — qualquer um dos dois campos pode estar ausente no disco.
+ */
 export function filtrar(discos, filtros = {}) {
   const { secao, genero, formato, status } = filtros;
   return discos.filter((d) => {
     if (secao && d.secao !== secao) return false;
-    if (genero && !(d.generos || []).includes(genero)) return false;
+    if (genero && !(d.generos || []).includes(genero) && !(d.estilos || []).includes(genero)) {
+      return false;
+    }
     if (formato && d.formatoTipo !== formato) return false;
     if (status && d.status !== status) return false;
     return true;
