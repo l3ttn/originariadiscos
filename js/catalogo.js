@@ -136,3 +136,26 @@ export function mostrarErroCatalogo(container, aoTentarDeNovo) {
 export function removerErroCatalogo() {
   for (const el of document.querySelectorAll('[data-erro-catalogo]')) el.remove();
 }
+
+/**
+ * Executa `iniciar`; se falhar, mostra o bloco de erro em `container` com
+ * um botão que tenta `iniciar` de novo, removendo o bloco quando a
+ * retentativa der certo (e deixando-o, em silêncio, se falhar outra vez).
+ * `aoErro`, se passado, é chamado uma única vez — na primeira falha, antes
+ * de mostrar o bloco.
+ */
+export async function iniciarComRetentativa(container, iniciar, aoErro) {
+  try {
+    await iniciar();
+  } catch {
+    if (aoErro) aoErro();
+    mostrarErroCatalogo(container, async () => {
+      try {
+        await iniciar();
+        removerErroCatalogo();
+      } catch {
+        // Continua em erro — o botão "Tentar de novo" ainda está na tela.
+      }
+    });
+  }
+}

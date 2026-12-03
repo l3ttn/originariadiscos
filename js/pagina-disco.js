@@ -1,7 +1,7 @@
 // Lógica de disco.html?id=... — ficha completa, ou "Disco não encontrado".
 import { NOME_LOJA, INSTAGRAM } from './config.js';
 import { linkSolicitar, linkProcuraGenerica } from './whatsapp.js';
-import { porId, mostrarErroCatalogo, removerErroCatalogo } from './catalogo.js';
+import { porId, iniciarComRetentativa } from './catalogo.js';
 import { thumbUrl, embedUrl, dedupeVideos } from './youtube.js';
 import { atualizarContadorHeader } from './carrinho.js';
 import { adicionarAoCarrinho } from './card.js';
@@ -240,18 +240,7 @@ async function main() {
   const container = document.getElementById('disco-root');
   if (!container) return;
 
-  try {
-    await iniciar(container);
-  } catch {
-    mostrarErroCatalogo(container, async () => {
-      try {
-        await iniciar(container);
-        removerErroCatalogo();
-      } catch {
-        // Continua em erro — o botão "Tentar de novo" ainda está na tela.
-      }
-    });
-  }
+  await iniciarComRetentativa(container, () => iniciar(container));
 }
 
 main();

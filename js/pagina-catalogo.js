@@ -2,7 +2,7 @@
 // refletido na URL. Funciona igual com 0, 3 ou 60+ discos.
 import { INSTAGRAM } from './config.js';
 import { linkProcuraGenerica } from './whatsapp.js';
-import { todos, mostrarErroCatalogo, removerErroCatalogo } from './catalogo.js';
+import { todos, iniciarComRetentativa } from './catalogo.js';
 import { criarCard } from './card.js';
 import { filtrar, buscar, ordenar, paginar, lerEstado, escreverEstado } from './filtros.js';
 import { atualizarContadorHeader } from './carrinho.js';
@@ -207,19 +207,9 @@ async function main() {
   const infoResultado = document.getElementById('resultado-info');
   const grid = document.getElementById('grid-catalogo');
 
-  try {
-    await iniciar();
-  } catch {
+  await iniciarComRetentativa(grid, iniciar, () => {
     infoResultado.textContent = '';
-    mostrarErroCatalogo(grid, async () => {
-      try {
-        await iniciar();
-        removerErroCatalogo();
-      } catch {
-        // Continua em erro — o botão "Tentar de novo" ainda está na tela.
-      }
-    });
-  }
+  });
 }
 
 main();

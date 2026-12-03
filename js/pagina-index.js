@@ -1,7 +1,7 @@
 // Lógica da home: header/footer dinâmicos, hero de destaques, Novidades e Coleções.
 import { INSTAGRAM } from './config.js';
 import { linkProcuraGenerica } from './whatsapp.js';
-import { destaques, novidades, secoes, mostrarErroCatalogo, removerErroCatalogo } from './catalogo.js';
+import { destaques, novidades, secoes, iniciarComRetentativa } from './catalogo.js';
 import { criarCard } from './card.js';
 import { atualizarContadorHeader } from './carrinho.js';
 
@@ -109,18 +109,7 @@ async function iniciar() {
 
 async function main() {
   ligarCabecalhoRodape();
-  try {
-    await iniciar();
-  } catch {
-    mostrarErroCatalogo(document.querySelector('main'), async () => {
-      try {
-        await iniciar();
-        removerErroCatalogo();
-      } catch {
-        // Continua em erro — o botão "Tentar de novo" ainda está na tela.
-      }
-    });
-  }
+  await iniciarComRetentativa(document.querySelector('main'), iniciar);
 }
 
 main();
