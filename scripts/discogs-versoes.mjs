@@ -28,16 +28,27 @@ export function filtrarVersoesOficiais(versoes) {
 }
 
 /**
- * Candidatas de reedição a partir de versões já oficiais e ordenadas por `released` desc (a
- * API garante essa ordem via sort=released&sort_order=desc — a função não reordena, só
- * escolhe): a mais recente com country === "Brazil" e a mais recente no geral, sem repetir
- * id (no máximo 2). Lista vazia → [] (nenhuma reedição; usa só a original).
+ * Candidatas de reedição a partir de versões já oficiais. A API devolve empates em `released`
+ * em ordem instável entre builds, então a função ordena uma **cópia** da lista antes de
+ * escolher — não confia na ordem recebida — e não altera a lista recebida: `released` como
+ * texto decrescente (ausente/null = '', comparação de string com `<`/`>`, sem `Number()` nem
+ * `Date()`) e, em empate, `id` numérico decrescente. Depois da ordenação: a mais recente com
+ * country === "Brazil" e a mais recente no geral, sem repetir id (no máximo 2). Lista vazia →
+ * [] (nenhuma reedição; usa só a original).
  */
-export function escolherCandidatasReedicao(versoesOficiaisOrdenadas) {
-  const lista = Array.isArray(versoesOficiaisOrdenadas) ? versoesOficiaisOrdenadas : [];
-  if (lista.length === 0) return [];
-  const maisRecenteGeral = lista[0];
-  const maisRecenteBrasil = lista.find((v) => v?.country === 'Brazil') || null;
+export function escolherCandidatasReedicao(lista) {
+  const entrada = Array.isArray(lista) ? lista : [];
+  if (entrada.length === 0) return [];
+  const ordenadas = [...entrada].sort((a, b) => {
+    const releasedA = a?.released ?? '';
+    const releasedB = b?.released ?? '';
+    if (releasedA !== releasedB) return releasedA > releasedB ? -1 : 1;
+    const idA = Number(a?.id ?? 0);
+    const idB = Number(b?.id ?? 0);
+    return idB - idA;
+  });
+  const maisRecenteGeral = ordenadas[0];
+  const maisRecenteBrasil = ordenadas.find((v) => v?.country === 'Brazil') || null;
   const candidatas = [];
   if (maisRecenteBrasil) candidatas.push(maisRecenteBrasil);
   if (maisRecenteGeral && (!maisRecenteBrasil || maisRecenteGeral.id !== maisRecenteBrasil.id)) {
