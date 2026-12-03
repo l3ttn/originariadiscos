@@ -1,4 +1,4 @@
-import { test, describe } from 'node:test';
+import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +11,28 @@ import {
   formatarSubtotal,
   formatarTotal,
   mensagemPedido,
+  carregar,
 } from '../js/carrinho.js';
+
+// Node 22 não expõe `localStorage` como global por padrão: um fake mínimo
+// (Map por trás) é o bastante para testar o saneamento de carregar().
+const CHAVE_CARRINHO = 'originaria.carrinho.v1';
+
+class LocalStorageFake {
+  constructor() {
+    this._dados = new Map();
+  }
+  getItem(chave) {
+    return this._dados.has(chave) ? this._dados.get(chave) : null;
+  }
+  setItem(chave, valor) {
+    this._dados.set(chave, String(valor));
+  }
+}
+
+function definirBruto(obj) {
+  globalThis.localStorage.setItem(CHAVE_CARRINHO, typeof obj === 'string' ? obj : JSON.stringify(obj));
+}
 
 const catalogoPath = fileURLToPath(new URL('../data/catalogo.json', import.meta.url));
 const catalogo = JSON.parse(readFileSync(catalogoPath, 'utf8')).discos;
@@ -98,6 +119,135 @@ describe('definirQtd', () => {
     assert.equal(estado.itens[0].qtd, 9);
     estado = definirQtd(estado, JORGE_BEN_ID, 20);
     assert.equal(estado.itens[0].qtd, 9);
+  });
+
+  test('qtd NaN mantém a quantidade atual', () => {
+    let estado = definirQtd(adicionar({ itens: [], obs: '' }, JORGE_BEN_ID), JORGE_BEN_ID, 5);
+    estado = definirQtd(estado, JORGE_BEN_ID, NaN);
+    assert.equal(estado.itens[0].qtd, 5);
+  });
+
+  test('qtd em texto mantém a quantidade atual, mesmo texto numérico', () => {
+    let estado = definirQtd(adicionar({ itens: [], obs: '' }, JORGE_BEN_ID), JORGE_BEN_ID, 5);
+    estado = definirQtd(estado, JORGE_BEN_ID, 'abc');
+    assert.equal(estado.itens[0].qtd, 5);
+    estado = definirQtd(estado, JORGE_BEN_ID, '3');
+    assert.equal(estado.itens[0].qtd, 5);
+  });
+
+  test('qtd undefined mantém a quantidade atual', () => {
+    let estado = definirQtd(adicionar({ itens: [], obs: '' }, JORGE_BEN_ID), JORGE_BEN_ID, 5);
+    estado = definirQtd(estado, JORGE_BEN_ID, undefined);
+    assert.equal(estado.itens[0].qtd, 5);
+  });
+});
+
+describe('carregar (saneamento do que está salvo no localStorage)', () => {
+  beforeEach(() => {
+    globalThis.localStorage = new LocalStorageFake();
+  });
+
+  test('nada salvo: carrinho vazio', () => {
+    assert.deepEqual(carregar(), { itens: [], obs: '' });
+  });
+
+  test('JSON quebrado: carrinho vazio, não lança', () => {
+    definirBruto('{isto não é json válido');
+    assert.deepEqual(carregar(), { itens: [], obs: '' });
+  });
+
+  test('JSON "null": carrinho vazio', () => {
+    definirBruto('null');
+    assert.deepEqual(carregar(), { itens: [], obs: '' });
+  });
+
+  test('itens que não é lista: carrinho vazio por completo (obs também some)', () => {
+    definirBruto({ itens: 'nao-é-lista', obs: 'isto deveria desaparecer' });
+    assert.deepEqual(carregar(), { itens: [], obs: '' });
+
+    definirBruto({ itens: { 0: 'x' }, obs: 'isto também' });
+    assert.deepEqual(carregar(), { itens: [], obs: '' });
+
+    definirBruto({ itens: null, obs: 'e isto' });
+    assert.deepEqual(carregar(), { itens: [], obs: '' });
+  });
+
+  test('item que não é objeto (null, string, array) é descartado, o resto fica', () => {
+    definirBruto({ itens: [null, 'foo', [1, 2], { id: 5, qtd: 2 }], obs: '' });
+    assert.deepEqual(carregar().itens, [{ id: 5, qtd: 2 }]);
+  });
+
+  test('id em texto é descartado mesmo parecendo um id válido', () => {
+    definirBruto({ itens: [{ id: '726944', qtd: 1 }, { id: 5, qtd: 1 }], obs: '' });
+    assert.deepEqual(carregar().itens, [{ id: 5, qtd: 1 }]);
+  });
+
+  test('id que não é inteiro positivo é descartado (0, negativo, decimal, null)', () => {
+    definirBruto({
+      itens: [
+        { id: 0, qtd: 1 },
+        { id: -5, qtd: 1 },
+        { id: 2.5, qtd: 1 },
+        { id: null, qtd: 1 },
+        { id: 5, qtd: 1 },
+      ],
+      obs: '',
+    });
+    assert.deepEqual(carregar().itens, [{ id: 5, qtd: 1 }]);
+  });
+
+  test('qtd: truncada, ausente/não numérica vira 1, texto numérico converte, limites 1–9', () => {
+    definirBruto({
+      itens: [
+        { id: 1, qtd: 2.7 },
+        { id: 2 },
+        { id: 3, qtd: 'abc' },
+        { id: 4, qtd: '2' },
+        { id: 5, qtd: 0 },
+        { id: 6, qtd: -3 },
+        { id: 7, qtd: 20 },
+      ],
+      obs: '',
+    });
+    assert.deepEqual(carregar().itens, [
+      { id: 1, qtd: 2 },
+      { id: 2, qtd: 1 },
+      { id: 3, qtd: 1 },
+      { id: 4, qtd: 2 },
+      { id: 5, qtd: 1 },
+      { id: 6, qtd: 1 },
+      { id: 7, qtd: 9 },
+    ]);
+  });
+
+  test('id repetido soma na posição do primeiro, até 9', () => {
+    definirBruto({
+      itens: [{ id: 1, qtd: 2 }, { id: 2, qtd: 1 }, { id: 1, qtd: 3 }, { id: 1, qtd: 9 }],
+      obs: '',
+    });
+    // 2 + 3 + 9 = 14, preso em 9; o id=2 (inserido no meio) mantém sua posição.
+    assert.deepEqual(carregar().itens, [
+      { id: 1, qtd: 9 },
+      { id: 2, qtd: 1 },
+    ]);
+  });
+
+  test('item sai só com id e qtd — chaves extras somem', () => {
+    definirBruto({ itens: [{ id: 1, qtd: 2, nome: 'lixo', preco: 999 }], obs: '' });
+    const [item] = carregar().itens;
+    assert.deepEqual(item, { id: 1, qtd: 2 });
+    assert.deepEqual(Object.keys(item).sort(), ['id', 'qtd']);
+  });
+
+  test('obs que não é texto vira string vazia; texto passa intacto', () => {
+    definirBruto({ itens: [], obs: 123 });
+    assert.equal(carregar().obs, '');
+    definirBruto({ itens: [], obs: null });
+    assert.equal(carregar().obs, '');
+    definirBruto({ itens: [], obs: ['x'] });
+    assert.equal(carregar().obs, '');
+    definirBruto({ itens: [], obs: 'Embalar com cuidado' });
+    assert.equal(carregar().obs, 'Embalar com cuidado');
   });
 });
 
@@ -308,6 +458,21 @@ describe('mensagemPedido', () => {
     estado = { ...estado, obs: 'Embalar com cuidado' };
     const comObs = mensagemPedido(estado, catalogo, 'Originária Discos');
     assert.ok(comObs.includes('Observação: Embalar com cuidado'));
+  });
+
+  test('observação usa obs.trim(): espaços nas pontas somem da linha', () => {
+    let estado = adicionar({ itens: [], obs: '' }, JORGE_BEN_ID);
+    estado = { ...estado, obs: '  Embalar com cuidado  ' };
+    const msg = mensagemPedido(estado, catalogo, 'Originária Discos');
+    const linhaObs = msg.split('\n').find((l) => l.startsWith('Observação:'));
+    assert.equal(linhaObs, 'Observação: Embalar com cuidado');
+  });
+
+  test('observação só com espaços: trim fica vazio, a linha some', () => {
+    let estado = adicionar({ itens: [], obs: '' }, JORGE_BEN_ID);
+    estado = { ...estado, obs: '   ' };
+    const msg = mensagemPedido(estado, catalogo, 'Originária Discos');
+    assert.ok(!msg.includes('Observação:'));
   });
 
   test('sanidade dos discos usados na fixture (mesmos dados de data/catalogo.json)', () => {

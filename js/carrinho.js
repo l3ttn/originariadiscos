@@ -29,8 +29,15 @@ export function remover(estado, id) {
   return { ...estado, itens: estado.itens.filter((it) => it.id !== id) };
 }
 
-/** Novo estado com a quantidade do item `id` fixada em `qtd`, sempre entre 1 e 9. */
+/**
+ * Novo estado com a quantidade do item `id` fixada em `qtd`, sempre entre 1 e
+ * 9. `qtd` não numérico (NaN, texto) mantém a quantidade atual — devolve o
+ * estado como estava, sem alterar nada.
+ */
 export function definirQtd(estado, id, qtd) {
+  if (typeof qtd !== 'number' || Number.isNaN(qtd)) {
+    return estado;
+  }
   const q = clampQtd(qtd);
   return {
     ...estado,
@@ -156,7 +163,8 @@ export function mensagemPedido(estado, catalogo, nomeLoja) {
 
   linhas.push('');
   linhas.push(formatarTotal(total(estado, catalogo)));
-  if (estado.obs) linhas.push(`Observação: ${estado.obs}`);
+  const obs = (estado.obs || '').trim();
+  if (obs) linhas.push(`Observação: ${obs}`);
 
   linhas.push('');
   linhas.push('Pode me passar disponibilidade, prazo e valor?');
@@ -164,14 +172,52 @@ export function mensagemPedido(estado, catalogo, nomeLoja) {
   return linhas.join('\n');
 }
 
-/** Lê o carrinho do localStorage. localStorage indisponível ou corrompido → carrinho vazio em memória. */
+/** Número inteiro > 0, ou `null` se `valor` não for isso (texto, 0, negativo, decimal, objeto...). */
+function idSaneado(valor) {
+  return typeof valor === 'number' && Number.isInteger(valor) && valor > 0 ? valor : null;
+}
+
+/** `valor` coagido a número e preso entre 1 e 9; não numérico ou ausente → 1. */
+function qtdSaneada(valor) {
+  const n = Number(valor);
+  return Number.isFinite(n) ? clampQtd(n) : QTD_MIN;
+}
+
+/**
+ * Filtra e normaliza uma lista bruta de itens: descarta tudo que não for um
+ * objeto com `id` inteiro positivo (id em texto, `null`, string e array como
+ * item também saem); saneia `qtd`; funde ids repetidos somando na posição do
+ * primeiro (até 9); cada item sai só com `{ id, qtd }`.
+ */
+function itensSaneados(bruto) {
+  const porId = new Map();
+  for (const item of bruto) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) continue;
+    const id = idSaneado(item.id);
+    if (id === null) continue;
+    const qtd = qtdSaneada(item.qtd);
+    const atual = porId.get(id);
+    porId.set(id, atual === undefined ? qtd : Math.min(QTD_MAX, atual + qtd));
+  }
+  return [...porId].map(([id, qtd]) => ({ id, qtd }));
+}
+
+/**
+ * Lê o carrinho do localStorage, sempre saneado e nunca lança: JSON quebrado,
+ * `null` ou `itens` que não é lista voltam o carrinho vazio por completo
+ * (`obs` incluída); senão, `itens` é filtrado/normalizado (ver
+ * `itensSaneados`) e `obs` que não é texto vira `''`.
+ */
 export function carregar() {
   try {
     const bruto = localStorage.getItem(CHAVE);
     if (!bruto) return { itens: [], obs: '' };
     const dados = JSON.parse(bruto);
+    if (dados === null || typeof dados !== 'object' || !Array.isArray(dados.itens)) {
+      return { itens: [], obs: '' };
+    }
     return {
-      itens: Array.isArray(dados.itens) ? dados.itens : [],
+      itens: itensSaneados(dados.itens),
       obs: typeof dados.obs === 'string' ? dados.obs : '',
     };
   } catch {
