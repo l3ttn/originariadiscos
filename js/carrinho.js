@@ -7,7 +7,7 @@
 
 const CHAVE = 'originaria.carrinho.v1';
 const QTD_MIN = 1;
-const QTD_MAX = 9;
+export const QTD_MAX = 9;
 
 function clampQtd(qtd) {
   return Math.min(QTD_MAX, Math.max(QTD_MIN, Math.trunc(qtd)));

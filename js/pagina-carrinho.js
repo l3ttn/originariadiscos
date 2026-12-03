@@ -195,6 +195,11 @@ async function main() {
     recalcularTotalEPedir();
   }
 
+  function focar(seletor) {
+    const elemento = container.querySelector(seletor);
+    if (elemento) elemento.focus();
+  }
+
   // Remover muda a lista de linhas (uma desaparece), então refaz a lista
   // inteira e move o foco: para o primeiro "Remover" que sobrou, ou para
   // "Ver catálogo" se o carrinho esvaziou.
@@ -202,13 +207,7 @@ async function main() {
     estado = remover(estado, id);
     salvar(estado);
     renderLista();
-    if (estado.itens.length === 0) {
-      const link = container.querySelector('.estado-vazio a');
-      if (link) link.focus();
-    } else {
-      const primeiroRemover = container.querySelector('.carrinho-item__remover');
-      if (primeiroRemover) primeiroRemover.focus();
-    }
+    focar(estado.itens.length === 0 ? '.estado-vazio a' : '.carrinho-item__remover');
   }
 
   function renderLista() {

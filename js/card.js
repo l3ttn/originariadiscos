@@ -1,6 +1,6 @@
 // Card de disco — usado no hero, em Novidades e em catalogo.html.
 // Constrói DOM diretamente (sem innerHTML) para não precisar escapar texto.
-import { carregar, salvar, adicionar, formatarPreco } from './carrinho.js';
+import { carregar, salvar, adicionar, formatarPreco, QTD_MAX } from './carrinho.js';
 
 const ROTULOS_STATUS = {
   disponivel: 'Disponível',
@@ -35,8 +35,8 @@ function mostrarToast(texto) {
 export function adicionarAoCarrinho(id) {
   const estado = carregar();
   const atual = estado.itens.find((it) => it.id === id);
-  if (atual && atual.qtd >= 9) {
-    mostrarToast('Limite de 9 unidades por disco');
+  if (atual && atual.qtd >= QTD_MAX) {
+    mostrarToast(`Limite de ${QTD_MAX} unidades por disco`);
     return;
   }
   salvar(adicionar(estado, id));
