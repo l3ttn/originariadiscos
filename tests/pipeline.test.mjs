@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   parseLinha,
   prepararLinhas,
+  linhasAvisoPendente,
   normalizarTexto,
   derivarFormatoTipo,
   derivarCor,
@@ -37,6 +38,7 @@ test('parseLinha: "Artista – Título" simples usa status padrão esgotado', ()
   assert.equal(r.opts.destaque, false);
   assert.equal(r.opts.novo, false);
   assert.equal(r.opts.preco, null);
+  assert.deepEqual(r.avisos, []);
 });
 
 test('parseLinha: separador hífen simples e flags/campos combinados', () => {
@@ -50,6 +52,7 @@ test('parseLinha: separador hífen simples e flags/campos combinados', () => {
   assert.equal(r.opts.status, 'disponivel');
   assert.equal(r.opts.secao, 'Raro');
   assert.equal(r.opts.nota, 'capa com defeito');
+  assert.deepEqual(r.avisos, []);
 });
 
 test('parseLinha: URL de release do Discogs', () => {
@@ -59,6 +62,7 @@ test('parseLinha: URL de release do Discogs', () => {
   assert.equal(r.id, 726944);
   assert.equal(r.opts.status, 'disponivel');
   assert.equal(r.opts.preco, 220);
+  assert.deepEqual(r.avisos, []);
 });
 
 test('parseLinha: URL de master do Discogs', () => {
@@ -67,6 +71,7 @@ test('parseLinha: URL de master do Discogs', () => {
   assert.equal(r.tipo, 'master');
   assert.equal(r.id, 112296);
   assert.equal(r.opts.novo, true);
+  assert.deepEqual(r.avisos, []);
 });
 
 test('parseLinha: sem separador artista–título é linha inválida, não lança', () => {
@@ -75,16 +80,150 @@ test('parseLinha: sem separador artista–título é linha inválida, não lanç
   assert.match(r.motivo, /separador/);
 });
 
-test('parseLinha: status inválido é rejeitado com motivo', () => {
+test('parseLinha: status inválido não derruba a linha — fica esgotado e entra aviso', () => {
   const r = parseLinha('Artista – Título | status=reservado', null);
-  assert.equal(r.ok, false);
-  assert.match(r.motivo, /status/);
+  assert.equal(r.ok, true);
+  assert.equal(r.opts.status, 'esgotado');
+  assert.deepEqual(r.avisos, ['status inválido: reservado']);
 });
 
 test('parseLinha: sem seção ativa cai em "Outros"', () => {
   const r = parseLinha('Artista – Título', null);
   assert.equal(r.ok, true);
   assert.equal(r.opts.secao, 'Outros');
+  assert.deepEqual(r.avisos, []);
+});
+
+// --- opção errada não derruba o disco (CONTRATO.md "discos.txt") -------
+
+test('parseLinha: flag desconhecida é ignorada com aviso, linha continua ok', () => {
+  const r = parseLinha('Artista – Título | raro', null);
+  assert.equal(r.ok, true);
+  assert.equal(r.opts.destaque, false);
+  assert.equal(r.opts.novo, false);
+  assert.deepEqual(r.avisos, ['flag desconhecida: raro']);
+});
+
+test('parseLinha: campo desconhecido é ignorado com aviso, chave citada como digitada', () => {
+  const r = parseLinha('Artista – Título | pric=200', null);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.avisos, ['campo desconhecido: pric']);
+});
+
+test('parseLinha: preco inválido vira preco:null com aviso, não derruba a linha', () => {
+  const r = parseLinha('Artista – Título | preco=1e3', null);
+  assert.equal(r.ok, true);
+  assert.equal(r.opts.preco, null);
+  assert.deepEqual(r.avisos, ['preco inválido: 1e3']);
+});
+
+test('parseLinha: várias opções erradas na mesma linha geram um aviso por opção, na ordem', () => {
+  const r = parseLinha('Artista – Título | raro | status=reservado | preco=abc | pric=1', null);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.avisos, [
+    'flag desconhecida: raro',
+    'status inválido: reservado',
+    'preco inválido: abc',
+    'campo desconhecido: pric',
+  ]);
+});
+
+test('parseLinha: preco= formatos válidos (dígitos, milhar com ponto, centavos com vírgula)', () => {
+  const casos = [
+    ['220', 220],
+    ['1250', 1250],
+    ['1.250', 1250],
+    ['12.345.678', 12345678],
+    ['1.250,00', 1250],
+    ['220,40', 220], // Math.round(220.40) = 220
+  ];
+  for (const [valor, esperado] of casos) {
+    const r = parseLinha(`Artista – Título | preco=${valor}`, null);
+    assert.equal(r.ok, true, `preco=${valor} deveria manter a linha ok`);
+    assert.equal(r.opts.preco, esperado, `preco=${valor} deveria valer ${esperado}`);
+    assert.deepEqual(r.avisos, [], `preco=${valor} não deveria gerar aviso`);
+  }
+});
+
+test('parseLinha: preco= formatos inválidos (qualquer forma fora da regra) vira aviso', () => {
+  const invalidos = ['1.25', '1.2500', '220.00', '0x10', '1e3', '', '0', '-5', 'R$ 220', 'abc'];
+  for (const valor of invalidos) {
+    const r = parseLinha(`Artista – Título | preco=${valor}`, null);
+    assert.equal(r.ok, true, `preco=${valor} não deveria derrubar a linha`);
+    assert.equal(r.opts.preco, null, `preco=${valor} deveria ficar null`);
+    assert.deepEqual(r.avisos, [`preco inválido: ${valor}`]);
+  }
+});
+
+// --- comparação sem acento/caixa (CONTRATO.md "discos.txt") ------------
+
+test('parseLinha: flags Destaque/NOVO (acento/caixa) valem destaque/novo', () => {
+  const r = parseLinha('Artista – Título | Destaque | NOVO', null);
+  assert.equal(r.ok, true);
+  assert.equal(r.opts.destaque, true);
+  assert.equal(r.opts.novo, true);
+  assert.deepEqual(r.avisos, []);
+});
+
+test('parseLinha: chave Preço=220 (com cedilha) vale preco=220', () => {
+  const r = parseLinha('Artista – Título | Preço=220', null);
+  assert.equal(r.ok, true);
+  assert.equal(r.opts.preco, 220);
+  assert.deepEqual(r.avisos, []);
+});
+
+test('parseLinha: valor de status Disponível (com acento) vale disponivel', () => {
+  const r = parseLinha('Artista – Título | status=Disponível', null);
+  assert.equal(r.ok, true);
+  assert.equal(r.opts.status, 'disponivel');
+  assert.deepEqual(r.avisos, []);
+});
+
+test('normalizarTexto: apóstrofo tipográfico (‘ e ’) conta como \'', () => {
+  assert.equal(normalizarTexto('rock ’n’ roll'), "rock 'n' roll");
+  assert.equal(normalizarTexto('‘teste’'), "'teste'");
+});
+
+// --- URL com prefixo de caminho (CONTRATO.md "discos.txt") --------------
+
+test('parseLinha: URL de release com segmentos entre o host e release/ (ex.: /pt_BR/, /sell/)', () => {
+  const r1 = parseLinha('https://www.discogs.com/pt_BR/release/726944-Jorge-Ben-Africa-Brasil', 'Brasil');
+  assert.equal(r1.ok, true);
+  assert.equal(r1.tipo, 'release');
+  assert.equal(r1.id, 726944);
+
+  const r2 = parseLinha('https://www.discogs.com/sell/release/726944', 'Brasil');
+  assert.equal(r2.ok, true);
+  assert.equal(r2.tipo, 'release');
+  assert.equal(r2.id, 726944);
+});
+
+test('parseLinha: URL de master com segmentos entre o host e master/ (ex.: /pt_BR/)', () => {
+  const r = parseLinha('https://www.discogs.com/pt_BR/master/112296', 'Brasil');
+  assert.equal(r.ok, true);
+  assert.equal(r.tipo, 'master');
+  assert.equal(r.id, 112296);
+});
+
+test('parseLinha: URL de outro site (não discogs.com) continua inválida', () => {
+  const r = parseLinha('https://www.example.com/release/726944', 'Brasil');
+  assert.equal(r.ok, false);
+  assert.match(r.motivo, /não reconhecida/);
+});
+
+// --- linhasAvisoPendente -------------------------------------------------
+
+test('linhasAvisoPendente: uma linha "AVISO: <bruta> (<aviso>)" por aviso', () => {
+  const linhas = linhasAvisoPendente('Artista – Título | raro | status=x', ['flag desconhecida: raro', 'status inválido: x']);
+  assert.deepEqual(linhas, [
+    'AVISO: Artista – Título | raro | status=x (flag desconhecida: raro)',
+    'AVISO: Artista – Título | raro | status=x (status inválido: x)',
+  ]);
+});
+
+test('linhasAvisoPendente: lista vazia (ou ausente) não gera linha nenhuma', () => {
+  assert.deepEqual(linhasAvisoPendente('Artista – Título', []), []);
+  assert.deepEqual(linhasAvisoPendente('Artista – Título', undefined), []);
 });
 
 test('prepararLinhas: ordem é 1-based por linha de disco, ignorando comentários/seções/vazias', () => {
@@ -286,6 +425,10 @@ test('resolverIdEdicaoFixada: aceita URL de release ou id numérico; outra coisa
   assert.equal(resolverIdEdicaoFixada('15793439'), 15793439);
   assert.equal(resolverIdEdicaoFixada('abc'), null);
   assert.equal(resolverIdEdicaoFixada(null), null);
+});
+
+test('resolverIdEdicaoFixada: aceita URL de release com segmentos entre o host e release/ (ex.: /pt_BR/)', () => {
+  assert.equal(resolverIdEdicaoFixada('https://www.discogs.com/pt_BR/release/15793439-Jorge-Ben-Africa-Brasil'), 15793439);
 });
 
 test('derivarEdicaoVendaAutomatica: a partir de um versions[] de fixture com bootleg — exclui o bootleg e escolhe a reedição Brasil mais recente (caso real: master 112296, África Brasil)', () => {
