@@ -1,7 +1,7 @@
 // Lógica de disco.html?id=... — ficha completa, ou "Disco não encontrado".
 import { NOME_LOJA, INSTAGRAM } from './config.js';
 import { linkSolicitar, linkProcuraGenerica } from './whatsapp.js';
-import { porId } from './catalogo.js';
+import { porId, iniciarComRetentativa } from './catalogo.js';
 import { thumbUrl, embedUrl, dedupeVideos } from './youtube.js';
 import { atualizarContadorHeader } from './carrinho.js';
 import { adicionarAoCarrinho } from './card.js';
@@ -222,11 +222,8 @@ function renderFicha(container, disco) {
   if (videos) container.appendChild(videos);
 }
 
-async function main() {
-  ligarCabecalhoRodape();
-  const container = document.getElementById('disco-root');
-  if (!container) return;
-
+/** Resolve o disco da URL e renderiza a ficha (ou "Disco não encontrado"). */
+async function iniciar(container) {
   const params = new URLSearchParams(window.location.search);
   const id = params.get('id');
   const disco = id ? await porId(id) : null;
@@ -236,6 +233,14 @@ async function main() {
     return;
   }
   renderFicha(container, disco);
+}
+
+async function main() {
+  ligarCabecalhoRodape();
+  const container = document.getElementById('disco-root');
+  if (!container) return;
+
+  await iniciarComRetentativa(container, () => iniciar(container));
 }
 
 main();

@@ -624,6 +624,38 @@ section > .container > h2 {
   margin-bottom: 1rem;
 }
 
+/* Erro de carregamento do catálogo (js/catalogo.js: mostrarErroCatalogo) ----- */
+
+[data-erro-catalogo] {
+  border: 1px dashed var(--cor-borda);
+  border-radius: var(--raio);
+  padding: 2rem 1.25rem;
+  text-align: center;
+  color: var(--cor-texto-suave);
+}
+
+[data-erro-catalogo] p {
+  margin-bottom: 1rem;
+}
+
+[data-tentar-de-novo] {
+  display: inline-block;
+  margin: 0 0.5rem 1rem;
+  padding: 0.6rem 1.25rem;
+  border: 1px solid var(--cor-borda);
+  border-radius: var(--raio);
+  background: transparent;
+  color: var(--cor-texto);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 150ms ease;
+}
+
+[data-tentar-de-novo]:hover,
+[data-tentar-de-novo]:focus-visible {
+  border-color: var(--cor-texto);
+}
+
 /* Skeleton (carregamento) ---------------------------------------------------- */
 
 .skeleton-bloco {

@@ -2,7 +2,7 @@
 // refletido na URL. Funciona igual com 0, 3 ou 60+ discos.
 import { INSTAGRAM } from './config.js';
 import { linkProcuraGenerica } from './whatsapp.js';
-import { todos } from './catalogo.js';
+import { todos, iniciarComRetentativa } from './catalogo.js';
 import { criarCard } from './card.js';
 import { filtrar, buscar, ordenar, paginar, lerEstado, escreverEstado } from './filtros.js';
 import { atualizarContadorHeader } from './carrinho.js';
@@ -62,9 +62,13 @@ function generosUnicos(discos) {
   return [...set].sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }));
 }
 
-async function main() {
-  ligarCabecalhoRodape();
-
+/**
+ * Monta a página com os discos já carregados: preenche filtros, liga os
+ * eventos e faz a primeira renderização. Chamada de novo (pelo botão
+ * "Tentar de novo") refaz tudo do zero, então só deve ser chamada depois
+ * que `todos()` resolveu com sucesso.
+ */
+async function iniciar() {
   const discos = await todos();
   const params = new URLSearchParams(window.location.search);
   let estado = lerEstado(params);
@@ -84,7 +88,18 @@ async function main() {
 
   formBusca.value = estado.q;
   preencherSelect(selSecao, valoresUnicos(discos, 'secao'), {}, estado.secao);
-  preencherSelect(selGenero, generosUnicos(discos), {}, estado.genero);
+  const generos = generosUnicos(discos);
+  preencherSelect(selGenero, generos, {}, estado.genero);
+  if (estado.genero && !generos.includes(estado.genero)) {
+    // Gênero da URL que não está entre os gêneros do catálogo (pode ser um
+    // estilo, já que a ficha linka estilos também para catalogo.html?genero=…).
+    // Entra como opção extra, selecionada, para o select refletir a URL.
+    const opt = document.createElement('option');
+    opt.value = estado.genero;
+    opt.textContent = estado.genero;
+    selGenero.appendChild(opt);
+    selGenero.value = estado.genero;
+  }
   preencherSelect(selFormato, valoresUnicos(discos, 'formatoTipo'), {}, estado.formato);
   preencherSelect(selStatus, ['disponivel', 'encomenda', 'esgotado'], ROTULOS_STATUS, estado.status);
   preencherSelect(selOrdem, ['destaques', 'az', 'ano', 'novos'], ROTULOS_ORDEM, estado.ordem);
@@ -185,6 +200,16 @@ async function main() {
   });
 
   render();
+}
+
+async function main() {
+  ligarCabecalhoRodape();
+  const infoResultado = document.getElementById('resultado-info');
+  const grid = document.getElementById('grid-catalogo');
+
+  await iniciarComRetentativa(grid, iniciar, () => {
+    infoResultado.textContent = '';
+  });
 }
 
 main();

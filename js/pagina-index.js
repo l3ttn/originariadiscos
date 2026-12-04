@@ -1,7 +1,7 @@
 // Lógica da home: header/footer dinâmicos, hero de destaques, Novidades e Coleções.
 import { INSTAGRAM } from './config.js';
 import { linkProcuraGenerica } from './whatsapp.js';
-import { destaques, novidades, secoes } from './catalogo.js';
+import { destaques, novidades, secoes, iniciarComRetentativa } from './catalogo.js';
 import { criarCard } from './card.js';
 import { atualizarContadorHeader } from './carrinho.js';
 
@@ -102,7 +102,14 @@ async function renderColecoes() {
   container.appendChild(grid);
 }
 
-ligarCabecalhoRodape();
-renderHero();
-renderNovidades();
-renderColecoes();
+/** Carrega e renderiza as três regiões que dependem do catálogo. */
+async function iniciar() {
+  await Promise.all([renderHero(), renderNovidades(), renderColecoes()]);
+}
+
+async function main() {
+  ligarCabecalhoRodape();
+  await iniciarComRetentativa(document.querySelector('main'), iniciar);
+}
+
+main();

@@ -23,7 +23,7 @@ function disco(overrides = {}) {
 
 const catalogo = [
   disco({ id: 1, artista: 'Jorge Ben', titulo: 'África Brasil', secao: 'Brasil', generos: ['Jazz', 'Funk / Soul'], formatoTipo: 'LP', status: 'esgotado', destaque: true, novo: false, ano: 1976, adicionadoEm: '2026-01-03T00:00:00.000Z', ordem: 1 }),
-  disco({ id: 2, artista: 'Arthur Verocai', titulo: 'Arthur Verocai', secao: 'Brasil', generos: ['Jazz'], formatoTipo: 'LP', status: 'disponivel', destaque: true, novo: false, ano: 1972, adicionadoEm: '2026-01-02T00:00:00.000Z', ordem: 2 }),
+  disco({ id: 2, artista: 'Arthur Verocai', titulo: 'Arthur Verocai', secao: 'Brasil', generos: ['Jazz'], estilos: ['MPB'], formatoTipo: 'LP', status: 'disponivel', destaque: true, novo: false, ano: 1972, adicionadoEm: '2026-01-02T00:00:00.000Z', ordem: 2 }),
   disco({ id: 3, artista: 'MF DOOM & Madlib', titulo: 'Madvillainy', secao: 'Hip Hop', generos: ['Hip Hop'], formatoTipo: '2LP', status: 'encomenda', destaque: false, novo: true, ano: 2004, adicionadoEm: '2026-01-05T00:00:00.000Z', ordem: 3 }),
 ];
 
@@ -36,6 +36,22 @@ describe('filtrar', () => {
   test('por genero', () => {
     const r = filtrar(catalogo, { genero: 'Hip Hop' });
     assert.deepEqual(r.map((d) => d.id), [3]);
+  });
+
+  test('por genero casa quando o valor está em estilos, não em generos', () => {
+    const r = filtrar(catalogo, { genero: 'MPB' });
+    assert.deepEqual(r.map((d) => d.id), [2]);
+  });
+
+  test('por genero não casa quando o valor não está em generos nem em estilos', () => {
+    const r = filtrar(catalogo, { genero: 'Reggae' });
+    assert.deepEqual(r.map((d) => d.id), []);
+  });
+
+  test('por genero funciona em disco sem campo estilos (ausente não quebra)', () => {
+    // disco 1 (Jorge Ben) não tem `estilos` definido e casa só por generos.
+    const r = filtrar(catalogo, { genero: 'Funk / Soul' });
+    assert.deepEqual(r.map((d) => d.id), [1]);
   });
 
   test('por formato', () => {
