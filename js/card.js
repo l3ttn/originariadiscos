@@ -1,6 +1,6 @@
 // Card de disco — usado no hero, em Novidades e em catalogo.html.
 // Constrói DOM diretamente (sem innerHTML) para não precisar escapar texto.
-import { carregar, salvar, adicionar } from './carrinho.js';
+import { carregar, salvar, adicionar, formatarPreco, QTD_MAX } from './carrinho.js';
 
 const ROTULOS_STATUS = {
   disponivel: 'Disponível',
@@ -28,9 +28,18 @@ function mostrarToast(texto) {
   }, 2000);
 }
 
-/** Adiciona o disco `id` ao carrinho, persiste, avisa por toast e atualiza o(s) contador(es) do header. */
+/**
+ * Adiciona o disco `id` ao carrinho, persiste, avisa por toast e atualiza
+ * o(s) contador(es) do header. Já em 9 unidades: nada muda, toast avisa o limite.
+ */
 export function adicionarAoCarrinho(id) {
-  salvar(adicionar(carregar(), id));
+  const estado = carregar();
+  const atual = estado.itens.find((it) => it.id === id);
+  if (atual && atual.qtd >= QTD_MAX) {
+    mostrarToast(`Limite de ${QTD_MAX} unidades por disco`);
+    return;
+  }
+  salvar(adicionar(estado, id));
   mostrarToast('Adicionado ao carrinho');
 }
 
@@ -77,7 +86,7 @@ export function criarCard(disco) {
   linkTitulo.textContent = `${disco.titulo} – ${disco.formatoLabel}`;
   corpo.appendChild(linkTitulo);
 
-  corpo.appendChild(el('p', 'card__preco', disco.preco != null ? `R$ ${disco.preco}` : 'Sob consulta'));
+  corpo.appendChild(el('p', 'card__preco', disco.preco != null ? formatarPreco(disco.preco) : 'Sob consulta'));
 
   const botaoAdd = document.createElement('button');
   botaoAdd.type = 'button';

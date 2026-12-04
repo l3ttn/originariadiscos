@@ -59,7 +59,38 @@ function renderVazio(container) {
   container.appendChild(div);
 }
 
-function renderItem(item, disco, { onQtd, onRemover }) {
+/**
+ * Bloco de erro quando o catálogo não carrega (fetch falhou) ou vem vazio
+ * (zero discos): substitui o conteúdo (esqueletos incluídos) de `container`.
+ * Nunca toca no carrinho salvo.
+ */
+function renderErroCatalogo(container) {
+  container.innerHTML = '';
+  const div = document.createElement('div');
+  div.dataset.erroCatalogo = '';
+  div.setAttribute('role', 'alert');
+  div.appendChild(el('p', null, 'Não foi possível carregar o catálogo.'));
+
+  const btnTentar = document.createElement('button');
+  btnTentar.type = 'button';
+  btnTentar.dataset.tentarDeNovo = '';
+  btnTentar.textContent = 'Tentar de novo';
+  btnTentar.addEventListener('click', () => window.location.reload());
+  div.appendChild(btnTentar);
+
+  const a = document.createElement('a');
+  a.className = 'btn btn--whatsapp';
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.href = linkProcuraGenerica();
+  a.textContent = 'Fale comigo';
+  div.appendChild(a);
+
+  container.appendChild(div);
+}
+
+/** Cria a linha de um item e devolve os nós que `atualizarLinhaQtd` reaproveita (nunca recria o botão clicado). */
+function criarLinhaItem(item, disco, { onMenos, onMais, onRemover }) {
   const row = el('div', 'carrinho-item');
   row.dataset.id = String(disco.id);
 
@@ -81,22 +112,27 @@ function renderItem(item, disco, { onQtd, onRemover }) {
   info.appendChild(el('p', 'carrinho-item__preco', disco.preco != null ? formatarPreco(disco.preco) : 'Sob consulta'));
   row.appendChild(info);
 
+  const nomeDisco = `${disco.artista} – ${disco.titulo}`;
+
   const qtdWrap = el('div', 'carrinho-item__qtd');
-  const btnMenos = criarBotao('carrinho-item__menos', '−', () => onQtd(item.qtd - 1), 'Diminuir quantidade');
+  const btnMenos = criarBotao('carrinho-item__menos', '−', onMenos, `Diminuir quantidade de ${nomeDisco}`);
   const spanQtd = el('span', 'carrinho-item__qtd-valor', String(item.qtd));
-  const btnMais = criarBotao('carrinho-item__mais', '+', () => onQtd(item.qtd + 1), 'Aumentar quantidade');
+  spanQtd.setAttribute('aria-live', 'polite');
+  const btnMais = criarBotao('carrinho-item__mais', '+', onMais, `Aumentar quantidade de ${nomeDisco}`);
+  btnMenos.disabled = item.qtd <= 1;
 
   qtdWrap.appendChild(btnMenos);
   qtdWrap.appendChild(spanQtd);
   qtdWrap.appendChild(btnMais);
   row.appendChild(qtdWrap);
 
-  row.appendChild(el('p', 'carrinho-item__subtotal', formatarSubtotal(disco.preco, item.qtd)));
+  const elSubtotal = el('p', 'carrinho-item__subtotal', formatarSubtotal(disco.preco, item.qtd));
+  row.appendChild(elSubtotal);
 
-  const btnRemover = criarBotao('btn btn--ghost carrinho-item__remover', 'Remover', onRemover);
+  const btnRemover = criarBotao('btn btn--ghost carrinho-item__remover', 'Remover', onRemover, `Remover ${nomeDisco} do carrinho`);
   row.appendChild(btnRemover);
 
-  return row;
+  return { row, spanQtd, btnMenos, btnMais, elSubtotal };
 }
 
 async function main() {
@@ -104,7 +140,18 @@ async function main() {
   const container = document.getElementById('carrinho-root');
   if (!container) return;
 
-  const catalogo = await todos();
+  let catalogo;
+  try {
+    catalogo = await todos();
+  } catch {
+    catalogo = null;
+  }
+
+  if (!Array.isArray(catalogo) || catalogo.length === 0) {
+    renderErroCatalogo(container);
+    return;
+  }
+
   let estado = carregar();
 
   // Item cujo id não existe mais no catálogo é descartado silenciosamente.
@@ -115,14 +162,59 @@ async function main() {
     salvar(estado);
   }
 
-  function persistir(novoEstado) {
-    estado = novoEstado;
-    salvar(estado);
-    render();
+  let linhasPorId = new Map();
+  let totalEl = null;
+  let btnPedir = null;
+
+  function recalcularTotalEPedir() {
+    if (totalEl) totalEl.textContent = formatarTotal(total(estado, catalogo));
+    if (btnPedir) btnPedir.href = linkPedido(estado, catalogo);
   }
 
-  function render() {
+  // Atualiza só texto/atributos da linha já existente — nunca recria botão,
+  // preservando o foco de quem clicou. Se o "−" ficar desligado, o foco vai
+  // para o "+" do mesmo disco (o "−" que acabou de ser desativado não pode
+  // mais retê-lo).
+  function atualizarLinhaQtd(id) {
+    const refs = linhasPorId.get(id);
+    const item = estado.itens.find((it) => it.id === id);
+    const disco = catalogo.find((d) => d.id === id);
+    if (!refs || !item || !disco) return;
+    refs.spanQtd.textContent = String(item.qtd);
+    refs.btnMenos.disabled = item.qtd <= 1;
+    if (refs.btnMenos.disabled) refs.btnMais.focus();
+    refs.elSubtotal.textContent = formatarSubtotal(disco.preco, item.qtd);
+  }
+
+  function mudarQtd(id, delta) {
+    const atual = estado.itens.find((it) => it.id === id);
+    if (!atual) return;
+    estado = definirQtd(estado, id, atual.qtd + delta);
+    salvar(estado);
+    atualizarLinhaQtd(id);
+    recalcularTotalEPedir();
+  }
+
+  function focar(seletor) {
+    const elemento = container.querySelector(seletor);
+    if (elemento) elemento.focus();
+  }
+
+  // Remover muda a lista de linhas (uma desaparece), então refaz a lista
+  // inteira e move o foco: para o primeiro "Remover" que sobrou, ou para
+  // "Ver catálogo" se o carrinho esvaziou.
+  function removerItem(id) {
+    estado = remover(estado, id);
+    salvar(estado);
+    renderLista();
+    focar(estado.itens.length === 0 ? '.estado-vazio a' : '.carrinho-item__remover');
+  }
+
+  function renderLista() {
     container.innerHTML = '';
+    linhasPorId = new Map();
+    totalEl = null;
+    btnPedir = null;
 
     if (estado.itens.length === 0) {
       renderVazio(container);
@@ -133,12 +225,13 @@ async function main() {
     for (const item of estado.itens) {
       const disco = catalogo.find((d) => d.id === item.id);
       if (!disco) continue;
-      lista.appendChild(
-        renderItem(item, disco, {
-          onQtd: (novaQtd) => persistir(definirQtd(estado, disco.id, novaQtd)),
-          onRemover: () => persistir(remover(estado, disco.id)),
-        })
-      );
+      const refs = criarLinhaItem(item, disco, {
+        onMenos: () => mudarQtd(disco.id, -1),
+        onMais: () => mudarQtd(disco.id, +1),
+        onRemover: () => removerItem(disco.id),
+      });
+      linhasPorId.set(disco.id, refs);
+      lista.appendChild(refs.row);
     }
     container.appendChild(lista);
 
@@ -149,21 +242,23 @@ async function main() {
     const textarea = document.createElement('textarea');
     textarea.id = 'carrinho-obs';
     textarea.rows = 3;
+    textarea.maxLength = 500;
     textarea.value = estado.obs || '';
     textarea.addEventListener('input', () => {
       estado = { ...estado, obs: textarea.value };
       salvar(estado);
-      btnPedir.href = linkPedido(estado, catalogo);
+      recalcularTotalEPedir();
     });
     obsWrap.appendChild(label);
     obsWrap.appendChild(textarea);
     container.appendChild(obsWrap);
 
-    container.appendChild(el('p', 'carrinho-total', formatarTotal(total(estado, catalogo))));
+    totalEl = el('p', 'carrinho-total', formatarTotal(total(estado, catalogo)));
+    container.appendChild(totalEl);
 
     const acoes = el('div', 'carrinho-acoes');
 
-    const btnPedir = document.createElement('a');
+    btnPedir = document.createElement('a');
     btnPedir.id = 'btn-pedir';
     btnPedir.className = 'btn btn--whatsapp btn--bloco';
     btnPedir.target = '_blank';
@@ -174,7 +269,9 @@ async function main() {
 
     const btnEsvaziar = criarBotao('btn btn--ghost btn--bloco', 'Esvaziar carrinho', () => {
       if (window.confirm('Esvaziar o carrinho?')) {
-        persistir({ itens: [], obs: '' });
+        estado = { itens: [], obs: '' };
+        salvar(estado);
+        renderLista();
       }
     });
     acoes.appendChild(btnEsvaziar);
@@ -182,7 +279,7 @@ async function main() {
     container.appendChild(acoes);
   }
 
-  render();
+  renderLista();
 }
 
 main();
