@@ -48,6 +48,12 @@ jobs:
         with:
           node-version: 22
 
+      - name: Testes e lint
+        if: steps.atividade.outputs.continuar == 'true'
+        run: |
+          npm test
+          npm run lint
+
       - name: Gera catálogo (discos.txt → data/catalogo.json)
         if: steps.atividade.outputs.continuar == 'true'
         env:
