@@ -39,8 +39,13 @@ const ESPERA_5XX_MS = 5000;
 
 const STATUS_VALIDOS = ['esgotado', 'disponivel', 'encomenda'];
 const SEPARADOR_RE = / (–|-|—) /;
-const RELEASE_URL_RE = /discogs\.com\/release\/(\d+)/i;
-const MASTER_URL_RE = /discogs\.com\/master\/(\d+)/i;
+// `(?:[^/]+\/)*` entre o host e release/master: aceita qualquer caminho no meio
+// (ex.: /pt_BR/release/..., /sell/release/..., /pt_BR/master/...) — CONTRATO.md "discos.txt".
+const RELEASE_URL_RE = /discogs\.com\/(?:[^/]+\/)*release\/(\d+)/i;
+const MASTER_URL_RE = /discogs\.com\/(?:[^/]+\/)*master\/(\d+)/i;
+// `preco=`: dígitos, ou grupos de milhar com ponto (1-3 dígitos + grupos de 3), cada forma
+// com vírgula + 1-2 dígitos de centavos opcional — CONTRATO.md "discos.txt".
+const PRECO_RE = /^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/;
 const CORES_RE = /colou?r|clear|splatter|marbled|transparent|white|red|blue|green|yellow|pink|purple|gold|silver|orange|black/i;
 const FORMATOS_BASE = new Set(['lp', 'album', 'stereo', 'mono', 'vinyl']);
 
@@ -53,6 +58,7 @@ export function normalizarTexto(texto) {
   return String(texto ?? '')
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
+    .replace(/[‘’]/g, "'")
     .replace(/\*/g, '')
     .replace(/\s\(\d+\)/g, '')
     .toLowerCase()
@@ -233,9 +239,74 @@ export function resolverIdEdicaoFixada(valor) {
 }
 
 /**
+ * `preco=<valor>` → inteiro em reais, ou `null` se o formato não casa `PRECO_RE` ou o valor
+ * arredondado é < 1 (CONTRATO.md "discos.txt"). Remove os pontos de milhar, troca a vírgula
+ * de centavos por ponto decimal e arredonda (`Math.round`) — `"220,40"` → 220.
+ */
+function parsePreco(valorCru) {
+  if (!PRECO_RE.test(valorCru)) return null;
+  const semMilhares = valorCru.replace(/\./g, '');
+  const comPontoDecimal = semMilhares.replace(',', '.');
+  const n = Number(comPontoDecimal);
+  if (!Number.isFinite(n)) return null;
+  const arredondado = Math.round(n);
+  return arredondado >= 1 ? arredondado : null;
+}
+
+/**
+ * Preenche `opts` a partir dos campos `|`-separados (flags e `chave=valor`), mutando-o,
+ * e devolve um aviso por opção ignorada — nunca invalida a linha (CONTRATO.md "discos.txt"
+ * — "Opção errada não derruba o disco").
+ */
+function parseOpcoes(campos, opts) {
+  const avisos = [];
+  for (const campo of campos) {
+    const igual = campo.indexOf('=');
+    if (igual === -1) {
+      const flagNorm = normalizarTexto(campo);
+      if (flagNorm === 'destaque') { opts.destaque = true; continue; }
+      if (flagNorm === 'novo') { opts.novo = true; continue; }
+      avisos.push(`flag desconhecida: ${campo}`);
+      continue;
+    }
+    const chave = campo.slice(0, igual).trim();
+    const valor = campo.slice(igual + 1).trim();
+    const chaveNorm = normalizarTexto(chave);
+    if (chaveNorm === 'status') {
+      const valorNorm = normalizarTexto(valor);
+      if (!STATUS_VALIDOS.includes(valorNorm)) {
+        opts.status = 'esgotado';
+        avisos.push(`status inválido: ${valor}`);
+      } else {
+        opts.status = valorNorm;
+      }
+    } else if (chaveNorm === 'preco') {
+      const precoResolvido = parsePreco(valor);
+      if (precoResolvido === null) {
+        opts.preco = null;
+        avisos.push(`preco inválido: ${valor}`);
+      } else {
+        opts.preco = precoResolvido;
+      }
+    } else if (chaveNorm === 'secao') {
+      opts.secao = valor;
+    } else if (chaveNorm === 'nota') {
+      opts.nota = valor;
+    } else if (chaveNorm === 'edicao') {
+      opts.edicao = valor;
+    } else {
+      avisos.push(`campo desconhecido: ${chave}`);
+    }
+  }
+  return avisos;
+}
+
+/**
  * Parse de uma linha de discos.txt.
- * Retorna { ok: true, tipo: 'release'|'master'|'texto', ... , opts, bruta }
- * ou { ok: false, motivo, bruta } para linha inválida (nunca lança).
+ * Retorna { ok: true, tipo: 'release'|'master'|'texto', ... , opts, avisos, bruta } ou
+ * { ok: false, motivo, bruta } para linha inválida (nunca lança). `avisos` (sempre presente
+ * quando `ok: true`, lista vazia se nenhum) é um aviso por opção ignorada — ver "Opção errada
+ * não derruba o disco" no CONTRATO.md "discos.txt".
  */
 export function parseLinha(linhaCrua, secaoAtual) {
   const bruta = linhaCrua.trim();
@@ -254,46 +325,16 @@ export function parseLinha(linhaCrua, secaoAtual) {
     novo: false,
     edicao: null,
   };
-
-  for (const campo of partes.slice(1)) {
-    const igual = campo.indexOf('=');
-    if (igual === -1) {
-      if (campo === 'destaque') { opts.destaque = true; continue; }
-      if (campo === 'novo') { opts.novo = true; continue; }
-      return { ok: false, motivo: `flag desconhecida: ${campo}`, bruta };
-    }
-    const chave = campo.slice(0, igual).trim();
-    const valor = campo.slice(igual + 1).trim();
-    if (chave === 'status') {
-      if (!STATUS_VALIDOS.includes(valor)) {
-        return { ok: false, motivo: `status inválido: ${valor}`, bruta };
-      }
-      opts.status = valor;
-    } else if (chave === 'preco') {
-      const n = Number(valor);
-      if (!Number.isFinite(n) || n < 0) {
-        return { ok: false, motivo: `preco inválido: ${valor}`, bruta };
-      }
-      opts.preco = Math.round(n);
-    } else if (chave === 'secao') {
-      opts.secao = valor;
-    } else if (chave === 'nota') {
-      opts.nota = valor;
-    } else if (chave === 'edicao') {
-      opts.edicao = valor;
-    } else {
-      return { ok: false, motivo: `campo desconhecido: ${chave}`, bruta };
-    }
-  }
+  const avisos = parseOpcoes(partes.slice(1), opts);
   if (!opts.secao) opts.secao = 'Outros';
 
   const releaseMatch = RELEASE_URL_RE.exec(principal);
   if (releaseMatch) {
-    return { ok: true, tipo: 'release', id: Number(releaseMatch[1]), opts, bruta };
+    return { ok: true, tipo: 'release', id: Number(releaseMatch[1]), opts, avisos, bruta };
   }
   const masterMatch = MASTER_URL_RE.exec(principal);
   if (masterMatch) {
-    return { ok: true, tipo: 'master', id: Number(masterMatch[1]), opts, bruta };
+    return { ok: true, tipo: 'master', id: Number(masterMatch[1]), opts, avisos, bruta };
   }
   if (/^https?:\/\//i.test(principal)) {
     return { ok: false, motivo: `URL Discogs não reconhecida: ${principal}`, bruta };
@@ -308,7 +349,16 @@ export function parseLinha(linhaCrua, secaoAtual) {
   if (!artista || !titulo) {
     return { ok: false, motivo: `artista ou título vazio: ${principal}`, bruta };
   }
-  return { ok: true, tipo: 'texto', artista, titulo, opts, bruta };
+  return { ok: true, tipo: 'texto', artista, titulo, opts, avisos, bruta };
+}
+
+/**
+ * Linhas `AVISO: <bruta> (<aviso>)` para data/pendentes.txt, uma por aviso da linha
+ * (CONTRATO.md "discos.txt") — usada em main() tanto para disco resolvido normalmente quanto
+ * para o ramo REAPROVEITADO.
+ */
+export function linhasAvisoPendente(bruta, avisos) {
+  return (avisos ?? []).map((aviso) => `AVISO: ${bruta} (${aviso})`);
 }
 
 /**
@@ -1107,6 +1157,7 @@ async function main() {
             ? err.message
             : `REAPROVEITADO (erro ao buscar release ${id}): ${linha.bruta} (${err.message})`,
         );
+        pendentesLinhas.push(...linhasAvisoPendente(linha.bruta, linha.avisos));
       } else {
         pendentesLinhas.push(
           err instanceof PendenteError ? err.message : `ERRO AO BUSCAR: ${linha.bruta} (${err.message})`,
@@ -1126,6 +1177,7 @@ async function main() {
     entrada.edicaoVenda = await obterEdicaoVenda(linha.opts, entrada.masterId, force, catalogoAnteriorPorId.get(id));
     resolvidos[chave] = { id, adicionadoEm };
     discosFinal.push(entrada);
+    pendentesLinhas.push(...linhasAvisoPendente(linha.bruta, linha.avisos));
     if (verificarInfo) pendentesLinhas.push(verificarInfo);
     if (motivoVerificar) pendentesLinhas.push(`VERIFICAR: ${linha.bruta} → ${motivoVerificar}`);
   }
